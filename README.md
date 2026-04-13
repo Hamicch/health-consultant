@@ -1,36 +1,101 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Healthcare Consultation Assistant
 
-## Getting Started
+Next.js frontend + FastAPI backend, served from a single Docker container.
 
-First, run the development server:
+## Stack
 
+- **Frontend:** Next.js 16 (static export) + Clerk auth
+- **Backend:** FastAPI + OpenAI
+- **Deployed:** AWS App Runner (`eu-central-1`) via Amazon ECR
+
+## Local Development
+
+**Prerequisites:** Node.js, Python 3.12, Docker Desktop
+
+**1. Install dependencies:**
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+pip install -r requirements.txt
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+**2. Set up environment variables:**
+```bash
+cp .env.local .env
+```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Required variables in `.env`:
+```
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
+CLERK_SECRET_KEY=sk_test_...
+CLERK_JWKS_URL=https://...
+OPENAI_API_KEY=sk-...
+AWS_ACCOUNT_ID=...
+DEFAULT_AWS_REGION=eu-central-1
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+**3. Run locally (without Docker):**
+```bash
+npm run dev          # frontend on http://localhost:3000
+uvicorn api.server:app --reload  # backend on http://localhost:8000
+```
 
-## Learn More
+**4. Run locally (with Docker):**
+```bash
+export $(cat .env | grep -v '^#' | xargs)
 
-To learn more about Next.js, take a look at the following resources:
+docker build \
+  --build-arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY" \
+  -t consultation-app .
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+docker run -p 8000:8000 \
+  -e CLERK_SECRET_KEY="$CLERK_SECRET_KEY" \
+  -e CLERK_JWKS_URL="$CLERK_JWKS_URL" \
+  -e OPENAI_API_KEY="$OPENAI_API_KEY" \
+  consultation-app
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+App runs on http://localhost:8000
 
-## Deploy on Vercel
+## Deploying Changes to AWS
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+**1. Load env and authenticate Docker to ECR:**
+```bash
+export $(cat .env | grep -v '^#' | xargs)
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+aws ecr get-login-password --region eu-central-1 | \
+  docker login --username AWS --password-stdin \
+  $AWS_ACCOUNT_ID.dkr.ecr.eu-central-1.amazonaws.com
+```
+
+**2. Build, tag, and push:**
+```bash
+docker build \
+  --build-arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY" \
+  -t consultation-app .
+
+docker tag consultation-app:latest \
+  $AWS_ACCOUNT_ID.dkr.ecr.eu-central-1.amazonaws.com/consultation-app:latest
+
+docker push \
+  $AWS_ACCOUNT_ID.dkr.ecr.eu-central-1.amazonaws.com/consultation-app:latest
+```
+
+**3. Redeploy on App Runner:**
+
+App Runner does not auto-deploy on push. Trigger a new deployment manually:
+- Go to AWS App Runner console → select your service → click **Deploy**
+
+Or via CLI:
+```bash
+aws apprunner start-deployment \
+  --service-arn <your-service-arn> \
+  --region eu-central-1
+```
+
+## Health Check
+
+```
+GET /health
+```
+
+Returns `{"status": "healthy"}` — used by App Runner to verify the container is running.
